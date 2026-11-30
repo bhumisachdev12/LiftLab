@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, List
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -57,6 +57,28 @@ class Settings(BaseSettings):
     llm_rate_limit_window_seconds: int = 60
     llm_max_history_messages: int = 10
 
+    # Public demo IP rate limiting & trusted proxies
+    trusted_proxy_ips: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    session_create_rate_limit_requests: int = 30
+    session_create_rate_limit_window_seconds: int = 60
+    upload_rate_limit_requests: int = 20
+    upload_rate_limit_window_seconds: int = 60
+    ml_train_rate_limit_requests: int = 10
+    ml_train_rate_limit_window_seconds: int = 60
+    analyst_ip_rate_limit_requests: int = 60
+    analyst_ip_rate_limit_window_seconds: int = 60
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value):
+        if isinstance(value, str):
+            raw = value.strip()
+            if raw.startswith("postgres://"):
+                return "postgresql+psycopg://" + raw[len("postgres://") :]
+            if raw.startswith("postgresql://") and not raw.startswith("postgresql+"):
+                return "postgresql+psycopg://" + raw[len("postgresql://") :]
+        return value
+
     @field_validator("upload_dir", mode="before")
     @classmethod
     def resolve_upload_dir(cls, value):
@@ -65,7 +87,7 @@ class Settings(BaseSettings):
             return (BACKEND_DIR / path).resolve()
         return path
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "trusted_proxy_ips", mode="before")
     @classmethod
     def parse_cors_origins(cls, value):
         if isinstance(value, str):

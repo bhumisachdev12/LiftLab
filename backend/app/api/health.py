@@ -20,19 +20,20 @@ def health_check(
     except Exception:
         db_status = "unreachable"
 
+    llm_configured = bool(settings.groq_api_key.strip())
     return HealthResponse(
         status="ok" if db_status == "ok" else "degraded",
         database=db_status,
         environment=settings.app_env,
         llm_provider=settings.llm_provider,
-        llm_configured=bool(settings.groq_api_key.strip()),
+        llm_configured=llm_configured,
         llm_model=settings.groq_model,
         engines_ready={
             "foundation": "ready",
-            "ml": "planned_phase_1",
-            "ab_testing": "planned_phase_2",
-            "sequential": "planned_phase_3",
-            "bandits": "planned_phase_3",
-            "analyst": "planned_phase_4",
+            "ml": "ready",
+            "ab_testing": "ready",
+            "sequential": "ready",
+            "bandits": "ready",
+            "analyst": "ready" if (settings.llm_provider == "groq" and llm_configured) else "fallback",
         },
     )

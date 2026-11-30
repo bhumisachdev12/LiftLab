@@ -241,7 +241,7 @@ export async function queryAnalyst(payload) {
   return data;
 }
 
-export async function streamAnalystQuery(payload, { onChunk, onDone }) {
+export async function streamAnalystQuery(payload, { onChunk, onDone, onError }) {
   const token = getStoredSessionToken();
   const response = await fetch(`${API_BASE_URL}/analyst/stream`, {
     method: "POST",
@@ -292,6 +292,13 @@ export async function streamAnalystQuery(payload, { onChunk, onDone }) {
         onChunk?.(parsed.delta);
       } else if (eventType === "done") {
         onDone?.(parsed);
+      } else if (eventType === "error") {
+        onError?.(parsed);
+        throw new Error(
+          parsed?.code
+            ? `${parsed.code}: ${parsed.message || "Streaming error"}`
+            : parsed?.message || "Streaming error"
+        );
       }
     }
   }

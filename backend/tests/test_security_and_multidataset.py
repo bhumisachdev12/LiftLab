@@ -393,3 +393,133 @@ def test_multiprocess_db_rate_limiter_upload_size_limits_and_env_secret_hygiene(
         content = env_example.read_text(encoding="utf-8")
         assert "GROQ_API_KEY=gsk_" not in content
 
+
+def test_public_demo_ip_rate_limiting_and_trusted_proxy_headers(
+    client: TestClient, session_headers, test_settings, db_session_factory, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+    from app.analyst.rate_limiter import extract_client_ip
+
+    # 1. Untrusted peer cannot spoof X-Forwarded-For
+    monkeypatch.setattr(test_settings, "trusted_proxy_ips", ["10.0.0.1"])
+    untrusted_req = SimpleNamespace(
+        client=SimpleNamespace(host="198.51.100.7"),
+        headers={"x-forwarded-for": "1.2.3.4"},
+    )
+    assert extract_client_ip(untrusted_req, test_settings) == "198.51.100.7"
+
+    # Trusted proxy resolves right-most non-proxy IP from X-Forwarded-For
+    trusted_req = SimpleNamespace(
+        client=SimpleNamespace(host="10.0.0.1"),
+        headers={"x-forwarded-for": "203.0.113.5, 10.0.0.1"},
+    )
+    assert extract_client_ip(trusted_req, test_settings) == "203.0.113.5"
+
+    # 2. IP rate limiting on POST /sessions
+    monkeypatch.setattr(test_settings, "session_create_rate_limit_requests", 2)
+    monkeypatch.setattr(test_settings, "session_create_rate_limit_window_seconds", 60)
+    assert client.post("/sessions").status_code == 201
+    assert client.post("/sessions").status_code == 201
+    rl_sess = client.post("/sessions")
+    assert rl_sess.status_code == 429
+    assert rl_sess.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"
+
+    # 3. IP rate limiting on POST /datasets/upload
+    monkeypatch.setattr(test_settings, "upload_rate_limit_requests", 1)
+    monkeypatch.setattr(test_settings, "upload_rate_limit_window_seconds", 60)
+    hdrs = session_headers("ip_rl_up")
+    csv_ok = b"x,y\n1,0\n2,1\n"
+    up1 = client.post(
+        "/datasets/upload",
+        data={"session_id": "ip_rl_up", "study_design": "observational"},
+        files={"file": ("a.csv", csv_ok, "text/csv")},
+        headers=hdrs,
+    )
+    assert up1.status_code == 201
+    ds_id = up1.json()["id"]
+    up2 = client.post(
+        "/datasets/upload",
+        data={"session_id": "ip_rl_up", "study_design": "observational"},
+        files={"file": ("b.csv", csv_ok, "text/csv")},
+        headers=hdrs,
+    )
+    assert up2.status_code == 429
+    assert up2.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"
+
+    # 4. IP rate limiting on POST /ml/train
+    monkeypatch.setattr(test_settings, "ml_train_rate_limit_requests", 1)
+    monkeypatch.setattr(test_settings, "ml_train_rate_limit_window_seconds", 60)
+    # Use a minimal valid ML dataset (>= 20 rows, >= 4 minority)
+    ml_rows = "x,y\n" + "\n".join(f"{i},{1 if i % 4 == 0 else 0}" for i in range(24)) + "\n"
+    monkeypatch.setattr(test_settings, "upload_rate_limit_requests", 10)
+    up_ml = client.post(
+        "/datasets/upload",
+        data={"session_id": "ip_rl_up", "study_design": "observational"},
+        files={"file": ("ml.csv", ml_rows.encode("utf-8"), "text/csv")},
+        headers=hdrs,
+    )
+    assert up_ml.status_code == 201
+    ml_ds_id = up_ml.json()["id"]
+    tr1 = client.post(
+        "/ml/train",
+        json={"session_id": "ip_rl_up", "dataset_id": ml_ds_id, "target_column": "y", "training_mode": "fast"},
+        headers=hdrs,
+    )
+    assert tr1.status_code == 202
+    tr2 = client.post(
+        "/ml/train",
+        json={"session_id": "ip_rl_up", "dataset_id": ml_ds_id, "target_column": "y", "training_mode": "fast"},
+        headers=hdrs,
+    )
+    assert tr2.status_code == 429
+    assert tr2.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"
+    assert ds_id != ml_ds_id
+
+    # 5. Analyst IP rate limiting blocks session-minting bypass across different sessions
+    from app.db.models import ExperimentRun
+    from app.worker import process_one_job
+
+    with db_session_factory() as wdb:
+        assert process_one_job(db=wdb, worker_id="w-rl") is True
+    hist = client.get("/experiments/history", headers=hdrs)
+    assert hist.status_code == 200
+    assert len(hist.json()) >= 1
+    assert hist.json()[0]["headline"]
+    assert hist.json()[0]["summary"] is not None
+    run_id = hist.json()[0]["id"]
+
+    monkeypatch.setattr(test_settings, "analyst_ip_rate_limit_requests", 1)
+    monkeypatch.setattr(test_settings, "analyst_ip_rate_limit_window_seconds", 60)
+    q1 = client.post(
+        "/analyst/query",
+        json={"session_id": "ip_rl_up", "run_id": run_id, "mode": "business", "question": "Summarize"},
+        headers=hdrs,
+    )
+    assert q1.status_code == 200
+    # Mint a second session from the same IP; analyst IP limit still blocks it
+    hdrs2 = session_headers("ip_rl_up_2")
+    with db_session_factory() as sdb:
+        sdb.add(
+            ExperimentRun(
+                session_id="ip_rl_up_2",
+                engine_type="ab_test",
+                status="completed",
+                config_json={},
+                result_json={
+                    "dataset": "demo",
+                    "decision": {"verdict": "SHIP"},
+                    "primary_metrics": {"lift": {"absolute_lift_pp": 2.0}, "hypothesis_test": {"p_value": 0.01}},
+                },
+            )
+        )
+        sdb.commit()
+        run2 = sdb.query(ExperimentRun).filter_by(session_id="ip_rl_up_2").first()
+        run2_id = str(run2.id)
+    q2 = client.post(
+        "/analyst/query",
+        json={"session_id": "ip_rl_up_2", "run_id": run2_id, "mode": "business", "question": "Summarize"},
+        headers=hdrs2,
+    )
+    assert q2.status_code == 429
+    assert q2.json()["error"]["code"] == "LLM_RATE_LIMITED"
+

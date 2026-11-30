@@ -1,9 +1,11 @@
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from app.analyst.rate_limiter import SlidingWindowRateLimiter, extract_client_ip
 
 from app.config import Settings, get_settings
 from app.db.models import Dataset
@@ -75,6 +77,7 @@ def load_sample(
 
 @router.post("/upload", response_model=DatasetResponse, status_code=201)
 async def upload_dataset(
+    http_request: Request,
     file: UploadFile = File(...),
     session_id: Optional[str] = Form(default=None, min_length=1, max_length=64),
     study_design: Optional[StudyDesign] = Form(default=None),
@@ -86,6 +89,13 @@ async def upload_dataset(
     settings: Settings = Depends(get_settings),
 ) -> DatasetResponse:
     assert_session_matches(verified_session_id, session_id, module="datasets")
+    client_ip = extract_client_ip(http_request, settings)
+    SlidingWindowRateLimiter(
+        max_requests=settings.upload_rate_limit_requests,
+        window_seconds=settings.upload_rate_limit_window_seconds,
+        module="datasets",
+        limit_label="Dataset upload",
+    ).check_and_consume(f"ip:upload:{client_ip}", db=db)
     safe_filename, raw_bytes = await read_bounded_upload(
         file,
         max_bytes=settings.max_upload_bytes,

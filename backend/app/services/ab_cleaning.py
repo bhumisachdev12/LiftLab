@@ -247,7 +247,7 @@ def assess_randomized_experiment_quality(df: pd.DataFrame) -> dict[str, Any]:
         raw_labels = sorted(non_null_grp.unique().tolist())
         norm_labels = sorted(non_null_grp.str.lower().unique().tolist())
 
-        if len(raw_labels) != 2 or len(norm_labels) != 2:
+        if len(raw_labels) < 2 or len(norm_labels) < 2:
             add_issue(
                 {
                     "code": "INVALID_GROUP_LABELS",
@@ -256,7 +256,7 @@ def assess_randomized_experiment_quality(df: pd.DataFrame) -> dict[str, Any]:
                     "column": group_col,
                     "title": f"Invalid treatment/control labels in '{group_col}'",
                     "message": (
-                        f"Expected exactly 2 distinct assignment groups in '{group_col}', found {len(raw_labels)}: "
+                        f"Expected at least 2 distinct assignment groups in '{group_col}', found {len(raw_labels)}: "
                         f"{raw_labels[:8]}{'...' if len(raw_labels) > 8 else ''}."
                     ),
                     "affected_rows": row_count,
@@ -264,6 +264,24 @@ def assess_randomized_experiment_quality(df: pd.DataFrame) -> dict[str, Any]:
                 }
             )
             checks.append({"check": "Treatment/control labels", "status": "FAIL", "details": f"Found {len(raw_labels)} unique values"})
+        elif len(raw_labels) > 2 or len(norm_labels) > 2:
+            add_issue(
+                {
+                    "code": "MULTI_ARM_GROUP_LABELS",
+                    "severity": "warning",
+                    "blocking": False,
+                    "column": group_col,
+                    "title": f"Multi-arm assignment column '{group_col}' ({len(raw_labels)} arms)",
+                    "message": (
+                        f"Found {len(raw_labels)} distinct groups in '{group_col}': "
+                        f"{raw_labels[:8]}{'...' if len(raw_labels) > 8 else ''}. "
+                        "Select one Control and one Treatment arm to run a pairwise A/B comparison; unselected arms will be excluded."
+                    ),
+                    "affected_rows": row_count,
+                    "observed_labels": raw_labels[:12],
+                }
+            )
+            checks.append({"check": "Treatment/control labels", "status": "WARN", "details": f"{len(raw_labels)} arms (pairwise selection required)"})
         else:
             checks.append({"check": "Treatment/control labels", "status": "PASS", "details": f"{raw_labels[0]} vs {raw_labels[1]}"})
             known_alias_pair = (

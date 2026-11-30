@@ -192,7 +192,7 @@ export default function MlPanel({
     return () => {
       cancelled = true;
     };
-  }, [activeDataset?.id, targetColumn, dropColumns]);
+  }, [activeDataset?.id, targetColumn, dropColumns, positiveLabel]);
 
   const refreshModels = async () => {
     try {
@@ -366,7 +366,7 @@ export default function MlPanel({
         drop_columns: effectiveDrops,
         training_mode: trainingMode,
         model_preference: modelPreference,
-        threshold:
+        custom_threshold:
           customThreshold !== "" ? Number(customThreshold) : null,
       });
       setActiveRunId(resp.run_id);

@@ -110,6 +110,23 @@ class LLMProviderError(LiftLabError):
         )
 
 
+class RateLimitError(LiftLabError):
+    def __init__(
+        self,
+        message: str,
+        module: str = "security",
+        details: Optional[Any] = None,
+        code: str = "RATE_LIMIT_EXCEEDED",
+    ) -> None:
+        super().__init__(
+            code=code,
+            message=message,
+            status_code=429,
+            module=module,
+            details=details,
+        )
+
+
 class LLMRateLimitError(LiftLabError):
     def __init__(self, message: str, details: Optional[Any] = None) -> None:
         super().__init__(

@@ -120,15 +120,26 @@ def test_randomized_quality_validation_distinguishes_blocking_errors_and_warning
 
 
 def test_randomized_quality_flags_invalid_group_labels_and_ab_validator_preserves_rows() -> None:
-    df_bad_labels = pd.DataFrame({
+    # 1-arm dataset (< 2 groups) must still emit blocking INVALID_GROUP_LABELS
+    df_single_arm = pd.DataFrame({
+        "user_id": [1, 2, 3, 4],
+        "group": ["control", "control", "control", "control"],
+        "converted": [0, 1, 0, 1],
+    })
+    eq_single = assess_randomized_experiment_quality(df_single_arm)
+    assert eq_single["has_blocking_errors"] is True
+    assert "INVALID_GROUP_LABELS" in {e["code"] for e in eq_single["blocking_errors"]}
+
+    # 3-arm dataset (> 2 groups) emits non-blocking MULTI_ARM_GROUP_LABELS warning
+    df_multi_labels = pd.DataFrame({
         "user_id": [1, 2, 3, 4, 5, 6],
         "group": ["control", "treatment", "holdout_extra", "control", "treatment", "control"],
         "converted": [0, 1, 0, 1, 0, 1],
     })
-    eq = assess_randomized_experiment_quality(df_bad_labels)
-    assert eq["has_blocking_errors"] is True
-    err_codes = {e["code"] for e in eq["blocking_errors"]}
-    assert "INVALID_GROUP_LABELS" in err_codes
+    eq = assess_randomized_experiment_quality(df_multi_labels)
+    assert eq["has_blocking_errors"] is False
+    warn_codes = {w["code"] for w in eq["warnings"]}
+    assert "MULTI_ARM_GROUP_LABELS" in warn_codes
 
     # A/B validator must detect companion assignment/exposure inconsistency as a non-destructive warning
     rows = []
@@ -228,3 +239,40 @@ def test_reproducible_ab_cleaning_utility_preserves_original_and_passes_checks(
     eq_clean = assess_randomized_experiment_quality(cleaned_df)
     assert eq_clean["has_blocking_errors"] is False
     assert eq_clean["has_warnings"] is False
+
+
+def test_multi_arm_ab_cleaning_non_blocking_and_pairwise_run() -> None:
+    from app.engines.ab_testing.runner import run_classical_ab_analysis
+
+    rows = []
+    for arm, rate in [("control", 0.10), ("variant_a", 0.25), ("variant_b", 0.15)]:
+        n = 60
+        conv_n = int(n * rate)
+        for i in range(n):
+            rows.append(
+                {
+                    "user_id": f"{arm}_{i}",
+                    "group": arm,
+                    "converted": 1 if i < conv_n else 0,
+                }
+            )
+    df = pd.DataFrame(rows)
+    eq = assess_randomized_experiment_quality(df)
+    assert eq["has_blocking_errors"] is False
+    assert any(w["code"] == "MULTI_ARM_GROUP_LABELS" and not w["blocking"] for w in eq["warnings"])
+
+    res = run_classical_ab_analysis(
+        df=df,
+        dataset_name="multi_arm.csv",
+        study_design="randomized",
+        group_column="group",
+        control_label="control",
+        treatment_label="variant_a",
+        conversion_column="converted",
+        user_id_column="user_id",
+        allow_multi_arm_subset=True,
+        n_bootstraps=500,
+    )
+    assert res["validation"]["excluded_groups"] == {"variant_b": 60}
+    assert any("variant_b" in w for w in res["validation"]["warnings"])
+    assert res["primary_metrics"]["lift"]["absolute_lift_pp"] == pytest.approx(15.0, abs=0.1)

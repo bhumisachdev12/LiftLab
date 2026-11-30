@@ -1,13 +1,13 @@
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analyst.context import ENGINE_GUARDRAILS, build_analyst_context
-from app.analyst.rate_limiter import SlidingWindowRateLimiter
+from app.analyst.rate_limiter import SlidingWindowRateLimiter, extract_client_ip
 from app.analyst.service import (
     _load_run_and_history,
     _to_message_response,
@@ -161,6 +161,7 @@ def get_analyst_history(
 
 @router.post("/query", response_model=AnalystMessageResponse)
 def query_analyst(
+    http_request: Request,
     request: AnalystQueryRequest,
     verified_session_id: str = Depends(require_verified_session),
     db: Session = Depends(get_db),
@@ -168,6 +169,13 @@ def query_analyst(
     limiter: SlidingWindowRateLimiter = Depends(get_rate_limiter),
 ) -> AnalystMessageResponse:
     assert_session_matches(verified_session_id, request.session_id, module="analyst")
+    client_ip = extract_client_ip(http_request, settings)
+    SlidingWindowRateLimiter(
+        max_requests=settings.analyst_ip_rate_limit_requests,
+        window_seconds=settings.analyst_ip_rate_limit_window_seconds,
+        module="analyst",
+        limit_label="Analyst IP",
+    ).check_and_consume(f"ip:analyst:{client_ip}", db=db)
     limiter.check_and_consume(verified_session_id, db=db)
     return execute_analyst_query(
         db=db,
@@ -181,6 +189,7 @@ def query_analyst(
 
 @router.post("/stream")
 def stream_analyst(
+    http_request: Request,
     request: AnalystQueryRequest,
     verified_session_id: str = Depends(require_verified_session),
     db: Session = Depends(get_db),
@@ -188,6 +197,13 @@ def stream_analyst(
     limiter: SlidingWindowRateLimiter = Depends(get_rate_limiter),
 ) -> StreamingResponse:
     assert_session_matches(verified_session_id, request.session_id, module="analyst")
+    client_ip = extract_client_ip(http_request, settings)
+    SlidingWindowRateLimiter(
+        max_requests=settings.analyst_ip_rate_limit_requests,
+        window_seconds=settings.analyst_ip_rate_limit_window_seconds,
+        module="analyst",
+        limit_label="Analyst IP",
+    ).check_and_consume(f"ip:analyst:{client_ip}", db=db)
     limiter.check_and_consume(verified_session_id, db=db)
     # Pre-validate run existence, session ownership & completed result context before streaming begins
     run, _ = _load_run_and_history(

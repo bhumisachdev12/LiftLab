@@ -18,6 +18,10 @@ def test_health_endpoint_does_not_leak_api_key(client: TestClient) -> None:
     assert body["llm_provider"] == "groq"
     assert body["llm_configured"] is True
     assert "gsk_super_secret" not in resp.text
+    for key in ("foundation", "ml", "ab_testing", "sequential", "bandits"):
+        assert body["engines_ready"][key] == "ready"
+    assert body["engines_ready"]["analyst"] in ("ready", "fallback")
+    assert all("planned_phase" not in str(v) for v in body["engines_ready"].values())
 
 
 def test_structured_404_error_format(client: TestClient, session_headers) -> None:
@@ -62,3 +66,22 @@ def test_observational_dataset_blocked_from_ab_and_bandit(
         with pytest.raises(StudyDesignMismatchError) as exc_info:
             assert_study_design_allowed(ds, forbidden_engine)
         assert exc_info.value.code == "STUDY_DESIGN_MISMATCH"
+
+
+def test_database_url_normalization_for_render_postgres() -> None:
+    from app.config import Settings
+    from app.db.session import normalize_sqlalchemy_database_url
+
+    assert (
+        normalize_sqlalchemy_database_url("postgres://u:p@host:5432/db")
+        == "postgresql+psycopg://u:p@host:5432/db"
+    )
+    assert (
+        normalize_sqlalchemy_database_url("postgresql://u:p@host:5432/db")
+        == "postgresql+psycopg://u:p@host:5432/db"
+    )
+    assert (
+        Settings(database_url="postgres://u:p@host:5432/db").database_url
+        == "postgresql+psycopg://u:p@host:5432/db"
+    )
+    assert normalize_sqlalchemy_database_url("sqlite:///:memory:") == "sqlite:///:memory:"

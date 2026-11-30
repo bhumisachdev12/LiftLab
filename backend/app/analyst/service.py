@@ -197,10 +197,21 @@ def stream_analyst_query(
             chunks.append(delta)
             yield f"event: chunk\ndata: {json.dumps({'delta': delta})}\n\n"
     except LLMProviderError as exc:
+        if len(chunks) > 0:
+            logger.warning(
+                "LLM streaming interrupted mid-response (%s); emitting SSE error event.",
+                exc.code,
+            )
+            err_payload = {
+                "code": exc.code,
+                "message": exc.message,
+                "partial_text": "".join(chunks).strip(),
+            }
+            yield f"event: error\ndata: {json.dumps(err_payload)}\n\n"
+            return
         if (
             provider_override is not None
             or provider.provider_name == "deterministic_fallback"
-            or len(chunks) > 0
         ):
             raise
         logger.warning(
@@ -218,6 +229,15 @@ def stream_analyst_query(
         ):
             chunks.append(delta)
             yield f"event: chunk\ndata: {json.dumps({'delta': delta})}\n\n"
+    except Exception as exc:
+        logger.exception("Unexpected error during analyst streaming.")
+        err_payload = {
+            "code": "ANALYST_STREAM_ERROR",
+            "message": "The AI Analyst stream was interrupted unexpectedly. Please retry.",
+            "partial_text": "".join(chunks).strip(),
+        }
+        yield f"event: error\ndata: {json.dumps(err_payload)}\n\n"
+        return
 
     full_text = "".join(chunks).strip()
     report = validate_response_grounding(

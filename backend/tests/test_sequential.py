@@ -322,3 +322,55 @@ def test_two_sided_futility_negative_effects_and_timestamp_ordering() -> None:
         )
     assert exc_ts.value.code == "INVALID_TIMESTAMPS"
 
+
+def test_alpha_spending_planned_max_n_and_duplicate_user_ids() -> None:
+    from app.engines.sequential.runner import run_sequential_analysis
+    from app.schemas.sequential import SequentialMethod
+
+    # 1. Interim alpha_spending with planned_max_n > final_n uses partial info fraction (< 1.0)
+    cks = [
+        {"label": "batch_1", "control_n": 250, "control_conversions": 25, "treatment_n": 250, "treatment_conversions": 40},
+        {"label": "batch_2", "control_n": 250, "control_conversions": 25, "treatment_n": 250, "treatment_conversions": 40},
+    ]
+    res_full = run_sequential_analysis(
+        source_label="interim_test",
+        study_design="sequential",
+        raw_checkpoints=cks,
+        method=SequentialMethod.ALPHA_SPENDING,
+        alpha=0.05,
+    )
+    res_interim = run_sequential_analysis(
+        source_label="interim_test",
+        study_design="sequential",
+        raw_checkpoints=cks,
+        method=SequentialMethod.ALPHA_SPENDING,
+        alpha=0.05,
+        planned_max_n=4000,
+    )
+
+    last_full = res_full["checkpoints"][-1]
+    last_interim = res_interim["checkpoints"][-1]
+    assert last_full["info_fraction"] == pytest.approx(1.0, abs=1e-4)
+    assert last_interim["info_fraction"] == pytest.approx(0.25, abs=1e-4)
+    assert last_interim["cumulative_alpha_spent"] < last_full["cumulative_alpha_spent"]
+    assert last_interim["boundary_value"] > last_full["boundary_value"]
+
+    # 2. Duplicate user IDs across sequential batches must raise DUPLICATE_USER_IDS
+    df_dup = pd.DataFrame({
+        "checkpoint": [1, 1, 2, 2],
+        "user_id": ["u1", "u2", "u1", "u3"],
+        "group": ["control", "treatment", "control", "treatment"],
+        "converted": [0, 1, 0, 1],
+    })
+    with pytest.raises(ValidationError) as exc_dup:
+        build_checkpoints_from_dataframe(
+            df_dup,
+            group_column="group",
+            control_label="control",
+            treatment_label="treatment",
+            conversion_column="converted",
+            checkpoint_column="checkpoint",
+            user_id_column="user_id",
+        )
+    assert exc_dup.value.code == "DUPLICATE_USER_IDS"
+

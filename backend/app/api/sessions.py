@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+
+from app.analyst.rate_limiter import SlidingWindowRateLimiter, extract_client_ip
 
 from app.config import Settings, get_settings
 from app.db.models import WorkspaceSession
@@ -44,10 +46,18 @@ def _set_session_cookie(
 
 @router.post("", response_model=SessionCreateResponse, status_code=201)
 def create_session(
+    http_request: Request,
     response: Response,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> SessionCreateResponse:
+    client_ip = extract_client_ip(http_request, settings)
+    SlidingWindowRateLimiter(
+        max_requests=settings.session_create_rate_limit_requests,
+        window_seconds=settings.session_create_rate_limit_window_seconds,
+        module="security",
+        limit_label="Session creation",
+    ).check_and_consume(f"ip:sessions:{client_ip}", db=db)
     sid, token, row = create_workspace_session(db=db, settings=settings)
     _set_session_cookie(response, token, settings)
     return SessionCreateResponse(

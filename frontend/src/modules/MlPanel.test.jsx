@@ -342,6 +342,7 @@ describe("MlPanel human-friendly SaaS workflow", () => {
       expect(client.enqueueMlTraining).toHaveBeenCalledWith(
         expect.objectContaining({
           drop_columns: ["revenue"],
+          custom_threshold: null,
         })
       );
     });

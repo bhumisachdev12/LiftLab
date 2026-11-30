@@ -1,8 +1,3 @@
-<<<<<<< HEAD
-# LiftLab
-GOOGLE COLAB:
-https://colab.research.google.com/drive/1_WZ4oQItu37sGyeKpA5-QH77FugYJAE_?usp=sharing
-=======
 # LiftLab — AI-Powered Experimentation & Decision Intelligence Platform
 
 LiftLab unifies predictive machine learning, classical A/B testing (with CUPED, guardrails, and segmentation), statistically valid sequential hypothesis testing, multi-armed bandits, and a strictly JSON-grounded LLM Experiment Analyst into a single native web application.
@@ -18,7 +13,7 @@ LiftLab runs 100% natively without Docker or containers:
 - **Frontend (`frontend/`)**: React 18, Vite, Tailwind CSS, Axios (`X-LiftLab-Session` auth header, Business View & Advanced Technical View, SVG charts).
 - **Backend API (`backend/app/`)**: FastAPI served directly by **Uvicorn**, Pydantic v2 validation, HMAC-signed workspace session tokens, and structured JSON error responses (`{error: {code, message, module, details}}`).
 - **Background Worker (`backend/app/worker.py`)**: Standalone Python process polling PostgreSQL via `SELECT ... FOR UPDATE SKIP LOCKED` with progress tracking, exponential-backoff retries, failure persistence, and periodic expired-resource cleanup.
-- **Database (`backend/app/db/`)**: Native **PostgreSQL 16** connected directly through SQLAlchemy 2 (`psycopg`) and managed via Alembic migrations (`0001`–`0006`).
+- **Database (`backend/app/db/`)**: Native **PostgreSQL 16** connected directly through SQLAlchemy 2 (`psycopg`) and managed via Alembic migrations (`0001`–`0007`).
 - **LLM Experiment Analyst (`backend/app/analyst/`)**: Server-side Groq Chat Completions client (`openai/gpt-oss-120b` default) with SSE streaming, PostgreSQL-backed rate limiting, strict numeric/policy groundedness verification, and automatic `DeterministicFallbackProvider` when no key is set or upstream limits occur.
 
 ---
@@ -125,11 +120,10 @@ Verifies PostgreSQL connectivity, runs `alembic upgrade head`, and starts Uvicor
 ## Testing
 
 ```bash
-# Backend unit, statistical, security, and integration tests (64 tests)
+# Backend unit, statistical, security, and integration tests
 cd backend && .venv/bin/pytest -v
 
-# Frontend unit tests (5 tests) and production build
+# Frontend unit tests and production build
 npm --prefix frontend run test -- --run
 npm --prefix frontend run build
 ```
->>>>>>> 01b6ee5 (feat: complete LiftLab experimentation platform MVP)

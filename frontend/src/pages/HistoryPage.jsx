@@ -49,7 +49,10 @@ export default function HistoryPage({
       if (!q) return true;
       return (
         String(r.headline || "").toLowerCase().includes(q) ||
-        String(r.engine_type || "").toLowerCase().includes(q)
+        String(formatSummaryText(r) || "").toLowerCase().includes(q) ||
+        String(r.engine_type || "").toLowerCase().includes(q) ||
+        String(r.status || "").toLowerCase().includes(q) ||
+        JSON.stringify(r.summary || {}).toLowerCase().includes(q)
       );
     });
   }, [runs, filterEngine, search]);

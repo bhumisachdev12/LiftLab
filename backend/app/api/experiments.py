@@ -392,6 +392,8 @@ def list_experiment_history(
                 "cumulative_regret": prim_res.get("cumulative_regret"),
                 "best_arm": prim_res.get("best_performing_arm_empirical"),
             }
+        from app.api.analyst import _headline_for_run
+
         items.append(
             ExperimentHistoryItem(
                 id=r.id,
@@ -399,6 +401,7 @@ def list_experiment_history(
                 dataset_id=r.dataset_id,
                 engine_type=r.engine_type,
                 status=r.status,
+                headline=_headline_for_run(r),
                 config_json=r.config_json,
                 summary=summary,
                 duration_ms=r.duration_ms,

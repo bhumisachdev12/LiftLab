@@ -1,11 +1,14 @@
+import csv
 from io import StringIO
 from typing import Optional
 from uuid import UUID
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from app.analyst.rate_limiter import SlidingWindowRateLimiter, extract_client_ip
 
 from app.config import Settings, get_settings
 from app.core.errors import NotFoundError, SessionAccessDeniedError, ValidationError
@@ -106,12 +109,20 @@ def validate_ml_setup(
 
 @router.post("/train", response_model=MLTrainEnqueueResponse, status_code=202)
 def enqueue_ml_training(
+    http_request: Request,
     request: MLTrainRequest,
     verified_session_id: str = Depends(require_verified_session),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MLTrainEnqueueResponse:
     assert_session_matches(verified_session_id, request.session_id, module="ml")
+    client_ip = extract_client_ip(http_request, settings)
+    SlidingWindowRateLimiter(
+        max_requests=settings.ml_train_rate_limit_requests,
+        window_seconds=settings.ml_train_rate_limit_window_seconds,
+        module="ml",
+        limit_label="ML training",
+    ).check_and_consume(f"ip:ml_train:{client_ip}", db=db)
     dataset = get_dataset_or_404(db, request.dataset_id, session_id=verified_session_id)
     assert_study_design_allowed(dataset, "ml")
     df = load_dataset_dataframe(dataset)
@@ -343,9 +354,15 @@ async def predict_csv(
         module="ml",
         default_filename="predict.csv",
     )
+    if len(raw_bytes) == 0:
+        raise ValidationError(
+            message="Uploaded prediction CSV file is empty.",
+            module="ml",
+            code="EMPTY_FILE",
+        )
 
     decoded_text: Optional[str] = None
-    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+    for encoding in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
         try:
             decoded_text = raw_bytes.decode(encoding)
             break
@@ -359,6 +376,44 @@ async def predict_csv(
         )
 
     try:
+        header_row = next(csv.reader(StringIO(decoded_text)), None)
+    except Exception as exc:
+        raise ValidationError(
+            message="Could not parse prediction CSV header row.",
+            module="ml",
+            code="CSV_PARSE_ERROR",
+            details={"reason": str(exc)},
+        )
+
+    if not header_row:
+        raise ValidationError(
+            message="Uploaded prediction CSV has no header row.",
+            module="ml",
+            code="EMPTY_FILE",
+        )
+
+    cleaned_headers = [h.strip() for h in header_row]
+    if any(h == "" for h in cleaned_headers):
+        raise ValidationError(
+            message="Prediction CSV contains one or more blank column headers.",
+            module="ml",
+            code="INVALID_COLUMN_HEADERS",
+        )
+    if len(set(cleaned_headers)) != len(cleaned_headers):
+        seen: set[str] = set()
+        dups: list[str] = []
+        for h in cleaned_headers:
+            if h in seen and h not in dups:
+                dups.append(h)
+            seen.add(h)
+        raise ValidationError(
+            message=f"Prediction CSV contains duplicate column header(s): {', '.join(dups)}",
+            module="ml",
+            code="DUPLICATE_COLUMN_HEADERS",
+            details={"duplicate_headers": dups},
+        )
+
+    try:
         df_input = pd.read_csv(StringIO(decoded_text))
     except Exception as exc:
         raise ValidationError(
@@ -366,6 +421,12 @@ async def predict_csv(
             module="ml",
             code="CSV_PARSE_ERROR",
             details={"reason": str(exc)},
+        )
+    if df_input.empty:
+        raise ValidationError(
+            message="Prediction CSV contains headers but zero data rows.",
+            module="ml",
+            code="EMPTY_PREDICTION_INPUT",
         )
 
     return predict_with_saved_model(

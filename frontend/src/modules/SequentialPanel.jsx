@@ -52,8 +52,11 @@ export default function SequentialPanel({
   const [alpha, setAlpha] = useState(0.05);
   const [minSamplePerGroup, setMinSamplePerGroup] = useState(50);
   const [msprtTau, setMsprtTau] = useState(0.05);
+  const [plannedMaxN, setPlannedMaxN] = useState("");
   const [enableFutility, setEnableFutility] = useState(true);
   const [futilityMde, setFutilityMde] = useState(0.03);
+  const [futilityCpThreshold, setFutilityCpThreshold] = useState(0.10);
+  const [futilityMinInfoFraction, setFutilityMinInfoFraction] = useState(0.35);
   const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
 
   const [checkpointColumn, setCheckpointColumn] = useState("checkpoint");
@@ -189,8 +192,11 @@ export default function SequentialPanel({
         alpha: Number(alpha),
         min_sample_per_group: Number(minSamplePerGroup),
         msprt_tau: Number(msprtTau),
+        planned_max_n: plannedMaxN !== "" ? Number(plannedMaxN) : null,
         enable_futility: Boolean(enableFutility),
         futility_mde: Number(futilityMde),
+        futility_cp_threshold: Number(futilityCpThreshold),
+        futility_min_info_fraction: Number(futilityMinInfoFraction),
       });
       setActiveRunId(resp.run_id);
       setActiveJob({
@@ -385,27 +391,77 @@ export default function SequentialPanel({
                     />
                   </div>
                 ) : (
-                  <div className="space-y-1">
-                    <label className="flex items-center gap-1.5 font-medium text-slate-700 pt-5">
-                      <input
-                        type="checkbox"
-                        checked={enableFutility}
-                        onChange={(e) => setEnableFutility(e.target.checked)}
-                      />
-                      <span>Futility stopping</span>
-                    </label>
-                    {enableFutility && (
+                  <>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-600">
+                        Planned Max Total N
+                      </label>
                       <input
                         type="number"
-                        min="0.005"
-                        max="0.5"
-                        step="0.005"
-                        value={futilityMde}
-                        onChange={(e) => setFutilityMde(e.target.value)}
-                        className="w-24 rounded border border-slate-200 bg-white px-2 py-1"
+                        min="20"
+                        placeholder="Auto (dataset N)"
+                        value={plannedMaxN}
+                        onChange={(e) => setPlannedMaxN(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800"
                       />
-                    )}
-                  </div>
+                    </div>
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label className="flex items-center gap-1.5 font-medium text-slate-700 pt-1">
+                        <input
+                          type="checkbox"
+                          checked={enableFutility}
+                          onChange={(e) => setEnableFutility(e.target.checked)}
+                        />
+                        <span>Enable futility stopping (non-binding)</span>
+                      </label>
+                      {enableFutility && (
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="mb-0.5 block text-[11px] text-slate-500">
+                              Futility MDE
+                            </label>
+                            <input
+                              type="number"
+                              min="0.005"
+                              max="0.5"
+                              step="0.005"
+                              value={futilityMde}
+                              onChange={(e) => setFutilityMde(e.target.value)}
+                              className="w-full rounded border border-slate-200 bg-white px-2 py-1"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[11px] text-slate-500">
+                              CP Threshold
+                            </label>
+                            <input
+                              type="number"
+                              min="0.02"
+                              max="0.49"
+                              step="0.01"
+                              value={futilityCpThreshold}
+                              onChange={(e) => setFutilityCpThreshold(e.target.value)}
+                              className="w-full rounded border border-slate-200 bg-white px-2 py-1"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[11px] text-slate-500">
+                              Min Info Frac
+                            </label>
+                            <input
+                              type="number"
+                              min="0.1"
+                              max="0.95"
+                              step="0.05"
+                              value={futilityMinInfoFraction}
+                              onChange={(e) => setFutilityMinInfoFraction(e.target.value)}
+                              className="w-full rounded border border-slate-200 bg-white px-2 py-1"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
                 {!checkpointColumn && (
                   <div>
@@ -424,6 +480,10 @@ export default function SequentialPanel({
                 )}
               </div>
             )}
+
+            <p className="text-[11px] text-slate-500">
+              Each run evaluates all checkpoints in the selected dataset as a standalone sequential analysis (cross-run checkpoint resumption is not persisted; for interim O&apos;Brien-Fleming runs, set Planned Max Total N in Advanced Config).
+            </p>
 
             <button
               type="button"

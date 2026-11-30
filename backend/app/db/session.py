@@ -7,8 +7,17 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 
 
+def normalize_sqlalchemy_database_url(url: str) -> str:
+    raw = url.strip()
+    if raw.startswith("postgres://"):
+        return "postgresql+psycopg://" + raw[len("postgres://") :]
+    if raw.startswith("postgresql://") and not raw.startswith("postgresql+"):
+        return "postgresql+psycopg://" + raw[len("postgresql://") :]
+    return raw
+
+
 def create_db_engine(database_url: str | None = None) -> Engine:
-    url = database_url or get_settings().database_url
+    url = normalize_sqlalchemy_database_url(database_url or get_settings().database_url)
     connect_args = {}
     if url.startswith("sqlite"):
         connect_args["check_same_thread"] = False

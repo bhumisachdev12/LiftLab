@@ -40,6 +40,7 @@ class ExperimentHistoryItem(BaseModel):
     dataset_id: Optional[UUID] = None
     engine_type: str
     status: str
+    headline: Optional[str] = None
     config_json: dict[str, Any]
     summary: Optional[dict[str, Any]] = None
     duration_ms: Optional[int] = None

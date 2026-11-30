@@ -783,5 +783,53 @@ def test_question_aware_fallback_followup_context_and_error_logging(
     assert any("413" in rec.message for rec in caplog.records)
 
 
+def test_analyst_midstream_sse_error_event(db_session: Session, test_settings) -> None:
+    from app.analyst.service import stream_analyst_query
+    from app.core.errors import LLMProviderError
+
+    run = _create_completed_run(
+        db_session,
+        engine_type="ab_test",
+        result_json={
+            "dataset": "demo",
+            "decision": {"verdict": "SHIP"},
+            "primary_metrics": {
+                "lift": {"absolute_lift_pp": 2.0},
+                "hypothesis_test": {"p_value": 0.01},
+            },
+        },
+        session_id="an_midstream",
+    )
+
+    class _MidstreamFailProvider:
+        provider_name = "groq"
+        model_name = "openai/gpt-oss-120b"
+
+        def generate(self, **kwargs):
+            raise AssertionError("not used")
+
+        def stream_generate(self, **kwargs):
+            yield "Observed lift is "
+            raise LLMProviderError("Upstream socket dropped", code="LLM_TRANSPORT_ERROR")
+
+    events = list(
+        stream_analyst_query(
+            db=db_session,
+            settings=test_settings,
+            run_id=run.id,
+            mode=AnalystMode.BUSINESS,
+            question="Summarize",
+            provider_override=_MidstreamFailProvider(),
+            session_id="an_midstream",
+        )
+    )
+    assert any(ev.startswith("event: chunk\n") for ev in events)
+    err_events = [ev for ev in events if ev.startswith("event: error\n")]
+    assert len(err_events) == 1
+    payload = json.loads(err_events[0].split("data: ", 1)[1])
+    assert payload["code"] == "LLM_TRANSPORT_ERROR"
+    assert payload["partial_text"] == "Observed lift is"
+
+
 
 

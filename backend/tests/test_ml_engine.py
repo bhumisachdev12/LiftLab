@@ -609,3 +609,88 @@ def test_distinct_domain_dataset_supports_lightgbm_and_catboost_without_churn_ha
     assert res["selected_model_details"]["metrics"]["accuracy"] >= 0.85
     assert res["selected_model_details"]["metrics"]["roc_auc"] >= 0.90
     assert res["attention_records"][0]["record_id"].startswith("ACC-")
+
+
+def test_ml_prediction_missing_tokens_empty_csv_and_duplicate_headers(
+    client: TestClient, session_headers, db_session_factory
+) -> None:
+    rng = np.random.default_rng(77)
+    n = 120
+    df = pd.DataFrame(
+        {
+            "spend": rng.normal(100, 25, size=n).round(2),
+            "tier": rng.choice(["free", "pro", "enterprise"], size=n),
+            "target": [1 if (i % 3 == 0) else 0 for i in range(n)],
+        }
+    )
+    headers = session_headers("ml_pred_rel")
+    up = client.post(
+        "/datasets/upload",
+        data={"session_id": "ml_pred_rel", "study_design": "observational"},
+        files={"file": ("pred_rel.csv", df.to_csv(index=False).encode("utf-8"), "text/csv")},
+        headers=headers,
+    )
+    assert up.status_code == 201, up.text
+    ds_id = up.json()["id"]
+
+    tr = client.post(
+        "/ml/train",
+        json={
+            "session_id": "ml_pred_rel",
+            "dataset_id": ds_id,
+            "target_column": "target",
+            "training_mode": "fast",
+            "model_preference": "logistic_regression",
+            "custom_threshold": 0.42,
+        },
+        headers=headers,
+    )
+    assert tr.status_code == 202, tr.text
+    job_id = tr.json()["job_id"]
+    with db_session_factory() as worker_db:
+        assert process_one_job(db=worker_db, worker_id="w-pred-rel") is True
+
+    job_res = client.get(f"/jobs/{job_id}", headers=headers).json()["result_json"]
+    assert abs(job_res["model_selection"]["selected_threshold"] - 0.42) < 1e-4
+    model_id = job_res["model_id"]
+
+    # Missing tokens NA, null, None, nan, and empty strings should predict cleanly
+    csv_missing = b"spend,tier\nNA,pro\nnull,NA\n120.5,None\n,nan\n"
+    pred_ok = client.post(
+        "/ml/predict/csv",
+        data={"model_id": model_id},
+        files={"file": ("score.csv", csv_missing, "text/csv")},
+        headers=headers,
+    )
+    assert pred_ok.status_code == 200, pred_ok.text
+    assert pred_ok.json()["total_rows"] == 4
+
+    # Empty CSV -> 422 EMPTY_FILE
+    empty_resp = client.post(
+        "/ml/predict/csv",
+        data={"model_id": model_id},
+        files={"file": ("empty.csv", b"", "text/csv")},
+        headers=headers,
+    )
+    assert empty_resp.status_code == 422
+    assert empty_resp.json()["error"]["code"] == "EMPTY_FILE"
+
+    # Header-only CSV -> 422 EMPTY_PREDICTION_INPUT
+    header_only = client.post(
+        "/ml/predict/csv",
+        data={"model_id": model_id},
+        files={"file": ("hdr.csv", b"spend,tier\n", "text/csv")},
+        headers=headers,
+    )
+    assert header_only.status_code == 422
+    assert header_only.json()["error"]["code"] == "EMPTY_PREDICTION_INPUT"
+
+    # Duplicate headers -> 422 DUPLICATE_COLUMN_HEADERS
+    dup_hdr = client.post(
+        "/ml/predict/csv",
+        data={"model_id": model_id},
+        files={"file": ("dup.csv", b"spend,spend\n10,20\n", "text/csv")},
+        headers=headers,
+    )
+    assert dup_hdr.status_code == 422
+    assert dup_hdr.json()["error"]["code"] == "DUPLICATE_COLUMN_HEADERS"

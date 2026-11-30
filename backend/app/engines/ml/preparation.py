@@ -142,6 +142,9 @@ def normalize_binary_target(
     return y, target_mapping, clean.index
 
 
+MISSING_STRING_TOKENS = {"", "nan", "NaN", "None", "none", "NA", "na", "null", "NULL"}
+
+
 def normalize_feature_types(
     df: pd.DataFrame,
     numeric_features: list[str],
@@ -149,19 +152,19 @@ def normalize_feature_types(
 ) -> pd.DataFrame:
     """Coerce numeric and categorical columns consistently for training and inference."""
     out = df.copy()
+    missing_map = {token: np.nan for token in MISSING_STRING_TOKENS}
     for col in numeric_features:
         cleaned = out[col].where(out[col].notna(), np.nan)
         if not pd.api.types.is_numeric_dtype(cleaned):
-            cleaned = cleaned.astype(str).str.strip().replace(
-                {"": np.nan, "nan": np.nan, "None": np.nan, "NA": np.nan, "null": np.nan}
-            )
+            cleaned = cleaned.astype(str).str.strip().replace(missing_map)
         out[col] = pd.to_numeric(cleaned, errors="coerce").astype(float)
     for col in categorical_features:
         series = out[col].astype(object)
         series = series.where(series.notna(), np.nan)
         non_null = series.notna()
         if non_null.any():
-            series.loc[non_null] = series.loc[non_null].astype(str)
+            stripped = series.loc[non_null].astype(str).str.strip()
+            series.loc[non_null] = stripped.replace(missing_map)
         out[col] = series
     return out
 

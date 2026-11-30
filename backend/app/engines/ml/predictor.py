@@ -5,7 +5,7 @@ import pandas as pd
 from app.core.errors import ValidationError
 from app.db.models import MLModel
 from app.engines.ml.insights import _row_action_hint, classify_risk_level
-from app.engines.ml.preparation import normalize_feature_types
+from app.engines.ml.preparation import MISSING_STRING_TOKENS, normalize_feature_types
 from app.schemas.ml import MLPredictResponse, PredictionRowResult
 
 
@@ -59,10 +59,11 @@ def predict_with_saved_model(
     # Preserve exact feature ordering expected by fitted pipeline
     X_aligned = df_work[expected_cols].copy()
 
-    # Reject non-numeric strings in columns trained as numeric
+    # Reject non-numeric strings in columns trained as numeric (while allowing standard missing tokens)
     for col in numeric_cols:
         raw_series = X_aligned[col]
-        non_null_mask = raw_series.notna() & (raw_series.astype(str).str.strip() != "")
+        stripped = raw_series.astype(str).str.strip()
+        non_null_mask = raw_series.notna() & (~stripped.isin(MISSING_STRING_TOKENS))
         coerced = pd.to_numeric(raw_series, errors="coerce")
         bad_mask = non_null_mask & coerced.isna()
         if bad_mask.any():

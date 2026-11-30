@@ -434,7 +434,7 @@ export default function BanditPanel({
                 <input
                   type="number"
                   min="50"
-                  max="20000"
+                  max="10000"
                   value={rounds}
                   onChange={(e) => setRounds(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-800"
@@ -536,6 +536,17 @@ export default function BanditPanel({
               activeRunId ? () => onOpenAnalyst?.(activeRunId) : null
             }
           />
+
+          {(banditResult.warnings?.length || 0) > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 space-y-1">
+              <div className="font-semibold">Bandit Evaluation Warnings</div>
+              {banditResult.warnings.map((w, idx) => (
+                <div key={idx}>
+                  • {typeof w === "string" ? w : w.message || w.code}
+                </div>
+              ))}
+            </div>
+          )}
 
           {viewMode === "business" ? (
             <div className="space-y-6">
