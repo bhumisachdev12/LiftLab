@@ -77,9 +77,18 @@ def claim_next_job(
     if dialect_name == "postgresql":
         stmt = stmt.with_for_update(skip_locked=True)
 
-    job = db.execute(stmt).scalar_one_or_none()
-    if job is None:
-        return None
+    while True:
+        job = db.execute(stmt).scalar_one_or_none()
+        if job is None:
+            return None
+        if job.status != "running" or job.attempts < job.max_attempts:
+            break
+        # The worker died (e.g. out of memory) on the final attempt: stop reclaiming it
+        mark_job_failed(
+            db,
+            job.id,
+            "Worker stopped unexpectedly while running this job (it may have run out of memory).",
+        )
 
     job.status = "running"
     job.attempts = job.attempts + 1

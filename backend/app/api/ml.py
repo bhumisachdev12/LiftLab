@@ -5,6 +5,7 @@ from uuid import UUID
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -429,7 +430,8 @@ async def predict_csv(
             code="EMPTY_PREDICTION_INPUT",
         )
 
-    return predict_with_saved_model(
+    return await run_in_threadpool(
+        predict_with_saved_model,
         model_row=model_row,
         bundle=bundle,
         df_input=df_input,

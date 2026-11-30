@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -12,6 +15,17 @@ from app.config import get_settings
 from app.core.errors import register_exception_handlers
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    if not get_settings().embedded_worker:
+        yield
+        return
+    from app.worker import embedded_worker
+
+    with embedded_worker():
+        yield
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -19,6 +33,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
+        lifespan=lifespan,
         description="LiftLab — AI-Powered Experimentation & Decision Intelligence Platform",
     )
 

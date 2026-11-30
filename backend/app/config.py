@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, List
 
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     ]
 
     # Worker & Job Queue
+    # Run jobs on a thread inside the API process (one copy of the ML libraries in memory)
+    embedded_worker: bool = False
     worker_poll_interval_seconds: float = 1.0
     worker_max_attempts: int = 3
     worker_lock_timeout_seconds: int = 600
@@ -57,8 +59,15 @@ class Settings(BaseSettings):
     llm_rate_limit_window_seconds: int = 60
     llm_max_history_messages: int = 10
 
+    # ML resource limits for small instances (0 / false = unlimited)
+    ml_max_training_rows: int = 0
+    ml_lean_models: bool = False
+    ml_max_prediction_rows: int = 0
+
     # Public demo IP rate limiting & trusted proxies
     trusted_proxy_ips: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Header holding the real client IP (e.g. cf-connecting-ip); only read from trusted proxies
+    client_ip_header: str = ""
     session_create_rate_limit_requests: int = 30
     session_create_rate_limit_window_seconds: int = 60
     upload_rate_limit_requests: int = 20
@@ -89,9 +98,13 @@ class Settings(BaseSettings):
 
     @field_validator("cors_origins", "trusted_proxy_ips", mode="before")
     @classmethod
-    def parse_cors_origins(cls, value):
+    def parse_cors_origins(cls, value, info: ValidationInfo):
         if isinstance(value, str):
-            return [origin.strip() for origin in value.split(",") if origin.strip()]
+            items = (item.strip() for item in value.split(","))
+            if info.field_name == "cors_origins":
+                # Browsers send Origin without a trailing slash
+                items = (item.rstrip("/") for item in items)
+            return [item for item in items if item]
         return value
 
     @property

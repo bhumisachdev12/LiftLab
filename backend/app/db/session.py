@@ -21,6 +21,9 @@ def create_db_engine(database_url: str | None = None) -> Engine:
     connect_args = {}
     if url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
+    elif url.startswith("postgresql+psycopg"):
+        # Poolers in transaction mode (Neon "-pooler" hosts) and server-side prepares do not mix
+        connect_args["prepare_threshold"] = None
     return create_engine(
         url,
         pool_pre_ping=True,

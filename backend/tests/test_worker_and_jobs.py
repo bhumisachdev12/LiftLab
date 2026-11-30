@@ -1,3 +1,6 @@
+from datetime import datetime, timedelta, timezone
+import threading
+import time
 import uuid
 
 import pytest
@@ -8,7 +11,7 @@ from app.config import Settings
 from app.core.errors import ArtifactTooLargeError
 from app.db.models import ExperimentRun, Job
 from app.services.artifact_service import load_ml_model_bundle, save_ml_model
-from app.services.job_queue import enqueue_job
+from app.services.job_queue import claim_next_job, enqueue_job
 from app.worker import process_one_job
 
 
@@ -169,3 +172,53 @@ def test_ml_model_bytea_persistence_and_size_validation(
             target_mapping={},
             bundle={"weights": [1, 2, 3]},
         )
+
+
+def test_stale_job_out_of_attempts_fails_instead_of_being_reclaimed_forever(
+    db_session: Session,
+) -> None:
+    stuck = enqueue_job(
+        db=db_session, session_id="sess_oom", job_type="foundation_check", payload={}, max_attempts=1
+    )
+    stuck.status = "running"
+    stuck.attempts = 1
+    stuck.locked_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    db_session.commit()
+    healthy = enqueue_job(
+        db=db_session, session_id="sess_oom", job_type="foundation_check", payload={}
+    )
+
+    claimed = claim_next_job(db_session, worker_id="w1")
+
+    assert claimed is not None and claimed.id == healthy.id
+    db_session.refresh(stuck)
+    assert stuck.status == "failed"
+    assert "unexpectedly" in (stuck.last_error or "")
+
+
+def test_cors_origins_trailing_slash_is_normalized() -> None:
+    settings = Settings(cors_origins="https://liftlab.vercel.app/, http://localhost:5173")
+    assert settings.cors_origins == ["https://liftlab.vercel.app", "http://localhost:5173"]
+
+
+def test_embedded_worker_processes_jobs_and_stops(
+    db_session_factory: sessionmaker, monkeypatch
+) -> None:
+    from app import worker
+
+    monkeypatch.setattr(worker, "SessionLocal", db_session_factory)
+    with db_session_factory() as db:
+        job_id = enqueue_job(
+            db=db, session_id="sess_embed", job_type="foundation_check", payload={"echo": "hi"}
+        ).id
+
+    with worker.embedded_worker():
+        deadline = time.monotonic() + 10
+        status = "queued"
+        while status != "completed" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            with db_session_factory() as db:
+                status = db.get(Job, job_id).status
+
+    assert status == "completed"
+    assert not any(t.name == "liftlab-worker" for t in threading.enumerate())

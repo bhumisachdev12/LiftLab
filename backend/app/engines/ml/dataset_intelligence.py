@@ -7,6 +7,7 @@ import pandas as pd
 from sklearn.feature_selection import mutual_info_classif
 from sklearn.metrics import roc_auc_score
 
+from app.config import get_settings
 from app.engines.ml.preparation import PreparedMLData
 from app.schemas.job import TrainingMode
 from app.schemas.ml import ModelPreference
@@ -203,6 +204,17 @@ def select_candidate_models(
         return ["lightgbm"]
     if model_preference == ModelPreference.CATBOOST and HAS_CATBOOST:
         return ["catboost"]
+
+    if get_settings().ml_lean_models:
+        # Small servers: fast, compact models only (others remain available by explicit choice)
+        lean = ["logistic_regression", "xgboost"]
+        if n_rows >= 250:
+            lean.append("hist_gradient_boosting")
+            if HAS_LIGHTGBM:
+                lean.append("lightgbm")
+        else:
+            lean.append("random_forest")
+        return lean
 
     # Intelligent dataset-aware portfolio selection (never blindly identical everywhere)
     candidates = ["logistic_regression"]

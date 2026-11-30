@@ -4,9 +4,10 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import train_test_split
 
+from app.config import get_settings
 from app.core.errors import ValidationError
+from app.core.memory import heavy_work
 from app.db.models import Dataset
 from app.engines.ml.leakage import diagnose_feature_leakage
 from app.schemas.job import TrainingMode
@@ -169,6 +170,37 @@ def normalize_feature_types(
     return out
 
 
+MIN_ROWS_PER_CLASS = 100
+
+
+def limit_training_rows(
+    df: pd.DataFrame, target_column: str, max_rows: int, random_state: int = 42
+) -> tuple[pd.DataFrame, Optional[str]]:
+    """Stratified row sample that bounds training memory. Returns (df, warning)."""
+    if max_rows <= 0 or len(df) <= max_rows:
+        return df, None
+    labels = df[target_column]
+    counts = labels.value_counts()
+    if len(counts) != 2:
+        return df, None  # not a valid binary target; validation reports the error
+    fraction = max_rows / int(counts.sum())
+    minority = counts.index[-1]
+    n_minority = max(int(round(counts.iloc[-1] * fraction)), min(int(counts.iloc[-1]), MIN_ROWS_PER_CLASS))
+    parts = [
+        df.index[labels == minority].to_series().sample(n=n_minority, random_state=random_state),
+        df.index[labels == counts.index[0]]
+        .to_series()
+        .sample(n=min(int(counts.iloc[0]), max_rows - n_minority), random_state=random_state),
+    ]
+    sampled = df.loc[np.sort(np.concatenate([p.to_numpy() for p in parts]))].copy()
+    warning = (
+        f"Trained on a stratified sample of {len(sampled):,} of {len(df):,} rows "
+        "to stay within this server's memory limit."
+    )
+    return sampled, warning
+
+
+@heavy_work
 def validate_and_prepare_ml_data(
     dataset: Dataset,
     df: pd.DataFrame,
@@ -180,6 +212,8 @@ def validate_and_prepare_ml_data(
     training_mode: TrainingMode = TrainingMode.FAST,
     random_state: int = 42,
 ) -> tuple[PreparedMLData, MLValidationSummary]:
+    from sklearn.model_selection import train_test_split
+
     if target_column not in df.columns:
         raise ValidationError(
             message=f"Target column '{target_column}' does not exist in dataset.",
@@ -188,11 +222,15 @@ def validate_and_prepare_ml_data(
             details={"available_columns": df.columns.tolist()},
         )
 
+    df, sample_warning = limit_training_rows(
+        df, target_column, get_settings().ml_max_training_rows, random_state
+    )
+
     y, target_mapping, valid_idx = normalize_binary_target(
         df[target_column], positive_label=positive_label
     )
     df_valid = df.loc[valid_idx].copy()
-    warnings: list[str] = []
+    warnings: list[str] = [sample_warning] if sample_warning else []
     if target_mapping["dropped_missing_target_rows"] > 0:
         warnings.append(
             f"Dropped {target_mapping['dropped_missing_target_rows']} row(s) with missing target values."
@@ -368,7 +406,9 @@ def validate_and_prepare_ml_data(
             index=X.index,
         )
     else:
-        record_ids = pd.Series([f"Record #{i + 1}" for i in range(len(X))], index=X.index)
+        # A sample keeps original row positions so labels still match the uploaded file
+        positions = X.index if sample_warning else range(len(X))
+        record_ids = pd.Series([f"Record #{i + 1}" for i in positions], index=X.index)
 
     prepared = PreparedMLData(
         X=X,

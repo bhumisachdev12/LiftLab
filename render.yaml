@@ -1,10 +1,16 @@
+# Render Blueprint (free plan): the API runs the job worker on a thread so
+# the ML libraries are loaded once and everything fits in one 512 MB web service.
 services:
   - type: web
     name: liftlab-api
     runtime: python
+    plan: free
+    region: oregon
     rootDir: backend
-    buildCommand: pip install -r requirements.txt && alembic upgrade head
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r requirements.txt
+    startCommand: >-
+      python -m alembic upgrade head &&
+      exec python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-proxy-headers
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
@@ -13,52 +19,42 @@ services:
         value: production
       - key: LOG_LEVEL
         value: INFO
+      # Entered in the Render dashboard; never commit these values
       - key: DATABASE_URL
-        fromDatabase:
-          name: liftlab-db
-          property: connectionString
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
       - key: SESSION_SECRET_KEY
         generateValue: true
       - key: LLM_PROVIDER
         value: groq
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
-      - key: GROQ_API_KEY
-        sync: false
-      - key: CORS_ORIGINS
-        sync: false
+      # Render's proxy reaches the app from private/loopback addresses; Cloudflare sets the client IP
       - key: TRUSTED_PROXY_IPS
-        sync: false
-
-  - type: worker
-    name: liftlab-worker
-    runtime: python
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: python -m app.worker
-    envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.8"
-      - key: APP_ENV
-        value: production
-      - key: LOG_LEVEL
-        value: INFO
-      - key: DATABASE_URL
-        fromDatabase:
-          name: liftlab-db
-          property: connectionString
-      - key: SESSION_SECRET_KEY
-        fromService:
-          type: web
-          name: liftlab-api
-          envVarKey: SESSION_SECRET_KEY
-      - key: LLM_PROVIDER
-        value: groq
-      - key: GROQ_MODEL
-        value: openai/gpt-oss-120b
-
-databases:
-  - name: liftlab-db
-    databaseName: liftlab
-    user: liftlab
-    plan: free
+        value: "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Fit API + ML training in 512 MB
+      - key: EMBEDDED_WORKER
+        value: "1"
+      - key: ML_MAX_TRAINING_ROWS
+        value: "8000"
+      - key: ML_LEAN_MODELS
+        value: "1"
+      - key: ML_MAX_PREDICTION_ROWS
+        value: "10000"
+      - key: MAX_UPLOAD_MB
+        value: "5"
+      - key: MAX_MODEL_ARTIFACT_MB
+        value: "20"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: MALLOC_TRIM_THRESHOLD_
+        value: "131072"

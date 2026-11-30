@@ -44,7 +44,8 @@ class Dataset(Base):
     file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     profile_json: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False)
     storage_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    raw_csv_gzip: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    # Deferred: list queries must not pull every stored file into memory
+    raw_csv_gzip: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True, deferred=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
@@ -177,7 +178,7 @@ class MLModel(Base):
     training_config: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
     evaluation_metrics: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
     artifact_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
-    artifact_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    artifact_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

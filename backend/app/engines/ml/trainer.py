@@ -39,6 +39,7 @@ from sklearn.model_selection import (
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
+from app.core.memory import release_memory
 from app.engines.ml.dataset_intelligence import (
     HAS_CATBOOST,
     HAS_LIGHTGBM,
@@ -744,6 +745,22 @@ def train_and_evaluate_models(
         candidate_keys = ["logistic_regression", "hist_gradient_boosting", "xgboost"]
 
     candidate_records: dict[str, dict[str, Any]] = {}
+
+    def selection_key(key: str) -> tuple[float, float]:
+        rec = candidate_records[key]
+        return rec["selection_score"], rec["val_eval"]["metrics"]["accuracy"]
+
+    def release_losing_models() -> None:
+        """Keep one fitted predictor (the current winner); the rest only need their metrics."""
+        keep = model_preference.value
+        if keep not in candidate_records:
+            keep = max(candidate_records, key=selection_key)
+        for key, rec in candidate_records.items():
+            rec["base_pipeline"] = clone(rec["base_pipeline"])
+            if key != keep:
+                rec["predictor"] = None
+        release_memory()
+
     base_count = len(candidate_keys)
 
     for idx, key in enumerate(candidate_keys):
@@ -815,6 +832,8 @@ def train_and_evaluate_models(
                 best_pipe, key, X_val=X_val, y_val=y_val, random_state=random_state
             ),
         }
+        del search, best_pipe, predictor
+        release_losing_models()
 
     # Build Soft Voting Ensemble combining top diverse probability-aligned models (avoid nested CV inside CV)
     if len(candidate_records) >= 2 and model_preference in (ModelPreference.AUTO, ModelPreference.ENSEMBLE):
@@ -893,13 +912,7 @@ def train_and_evaluate_models(
     if pref_key != "auto" and pref_key in candidate_records:
         selected_key = pref_key
     else:
-        selected_key = max(
-            candidate_records.keys(),
-            key=lambda k: (
-                candidate_records[k]["selection_score"],
-                candidate_records[k]["val_eval"]["metrics"]["accuracy"],
-            ),
-        )
+        selected_key = max(candidate_records, key=selection_key)
 
     winner = candidate_records[selected_key]
     selected_name = winner["model_name"]

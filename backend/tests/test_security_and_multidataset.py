@@ -415,6 +415,14 @@ def test_public_demo_ip_rate_limiting_and_trusted_proxy_headers(
     )
     assert extract_client_ip(trusted_req, test_settings) == "203.0.113.5"
 
+    # Configured client IP header is honored from trusted proxies only
+    monkeypatch.setattr(test_settings, "client_ip_header", "cf-connecting-ip")
+    trusted_req.headers["cf-connecting-ip"] = "203.0.113.99"
+    untrusted_req.headers["cf-connecting-ip"] = "203.0.113.99"
+    assert extract_client_ip(trusted_req, test_settings) == "203.0.113.99"
+    assert extract_client_ip(untrusted_req, test_settings) == "198.51.100.7"
+    monkeypatch.setattr(test_settings, "client_ip_header", "")
+
     # 2. IP rate limiting on POST /sessions
     monkeypatch.setattr(test_settings, "session_create_rate_limit_requests", 2)
     monkeypatch.setattr(test_settings, "session_create_rate_limit_window_seconds", 60)

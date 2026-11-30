@@ -5,9 +5,6 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-from sklearn.feature_selection import mutual_info_classif
-from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
 
 from app.schemas.dataset import StudyDesign
 
@@ -81,6 +78,10 @@ def detect_temporal_name_hint(
 def _compute_numeric_univariate_signals(
     series: pd.Series, y: pd.Series
 ) -> dict[str, Any]:
+    from sklearn.metrics import roc_auc_score
+
+    from sklearn.feature_selection import mutual_info_classif
+
     num = pd.to_numeric(series, errors="coerce")
     mask = num.notna() & y.notna()
     vals = num.loc[mask].to_numpy(dtype=float)
@@ -135,6 +136,12 @@ def _compute_numeric_univariate_signals(
 def _compute_categorical_univariate_signals(
     series: pd.Series, y: pd.Series
 ) -> dict[str, Any]:
+    from sklearn.model_selection import StratifiedKFold
+
+    from sklearn.metrics import roc_auc_score
+
+    from sklearn.feature_selection import mutual_info_classif
+
     mask = series.notna() & y.notna()
     cats = series.loc[mask].astype(str)
     y_sub = y.loc[mask].to_numpy(dtype=int)

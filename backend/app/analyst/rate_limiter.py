@@ -48,6 +48,12 @@ def extract_client_ip(request: Request, settings: Settings) -> str:
     if not _ip_matches_trusted_list(peer_ip, trusted):
         return peer_ip
 
+    header_name = settings.client_ip_header.strip()
+    if header_name:
+        header_ip = request.headers.get(header_name, "").strip()
+        if _is_valid_ip(header_ip):
+            return header_ip
+
     xff = request.headers.get("x-forwarded-for", "")
     if xff:
         parts = [p.strip() for p in xff.split(",") if p.strip()]

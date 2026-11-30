@@ -2,13 +2,16 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from app.config import get_settings
 from app.core.errors import ValidationError
+from app.core.memory import heavy_work
 from app.db.models import MLModel
 from app.engines.ml.insights import _row_action_hint, classify_risk_level
 from app.engines.ml.preparation import MISSING_STRING_TOKENS, normalize_feature_types
 from app.schemas.ml import MLPredictResponse, PredictionRowResult
 
 
+@heavy_work
 def predict_with_saved_model(
     model_row: MLModel,
     bundle: dict[str, Any],
@@ -17,6 +20,18 @@ def predict_with_saved_model(
     allow_extra_columns: bool = True,
 ) -> MLPredictResponse:
     """Validate incoming features and score with the fitted preprocessing+model pipeline."""
+    max_rows = get_settings().ml_max_prediction_rows
+    if 0 < max_rows < len(df_input):
+        raise ValidationError(
+            message=(
+                f"This server scores up to {max_rows:,} rows at a time; the file has "
+                f"{len(df_input):,}. Split it into smaller files."
+            ),
+            module="ml",
+            code="TOO_MANY_PREDICTION_ROWS",
+            details={"max_rows": max_rows, "rows": int(len(df_input))},
+        )
+
     if df_input.empty:
         raise ValidationError(
             message="Prediction input contains no rows.",
