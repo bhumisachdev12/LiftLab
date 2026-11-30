@@ -3,7 +3,6 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-from scipy.stats import chisquare
 
 from app.core.errors import ValidationError
 
@@ -60,6 +59,8 @@ def validate_ab_dataframe(
     allow_multi_arm_subset: bool = False,
 ) -> ValidatedABData:
     """Validate randomized A/B dataset structure, groups, uniqueness, and SRM."""
+    from scipy.stats import chisquare
+
     if df.empty:
         raise ValidationError(
             message="Experiment dataset is empty.",

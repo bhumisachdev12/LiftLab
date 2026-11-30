@@ -1,7 +1,8 @@
 import axios from "axios";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
 
 const SESSION_ID_KEY = "liftlab_session_id";
 const SESSION_TOKEN_KEY = "liftlab_session_token";
@@ -36,7 +37,8 @@ export function clearStoredSessionCredentials() {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 60000,
+  // Free Render instances can take about a minute to wake up
+  timeout: 120000,
   withCredentials: true,
 });
 
@@ -64,7 +66,10 @@ export async function initServerSession() {
         storeSessionCredentials(data.session_id, existingToken);
         return data;
       }
-    } catch {
+    } catch (err) {
+      // Keep the workspace on timeouts and outages; only drop rejected sessions
+      const status = err?.response?.status;
+      if (status !== 401 && status !== 403) throw err;
       clearStoredSessionCredentials();
     }
   }

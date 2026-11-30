@@ -2,6 +2,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -103,7 +104,8 @@ async def upload_dataset(
         module="datasets",
         default_filename="upload.csv",
     )
-    dataset = ingest_uploaded_csv(
+    dataset = await run_in_threadpool(
+        ingest_uploaded_csv,
         db=db,
         settings=settings,
         raw_bytes=raw_bytes,

@@ -18,6 +18,7 @@ from app.core.errors import (
     StudyDesignMismatchError,
     ValidationError,
 )
+from app.core.memory import heavy_work
 from app.db.models import Dataset
 from app.schemas.dataset import (
     DatasetOrigin,
@@ -441,6 +442,7 @@ def _persist_dataset(
     return dataset
 
 
+@heavy_work
 def ingest_uploaded_csv(
     db: Session,
     settings: Settings,
@@ -475,6 +477,7 @@ def ingest_uploaded_csv(
     )
 
 
+@heavy_work
 def load_sample_dataset(
     db: Session,
     settings: Settings,
@@ -570,6 +573,7 @@ def get_dataset_or_404(
     return dataset
 
 
+@heavy_work
 def load_dataset_csv(dataset: Dataset) -> pd.DataFrame:
     if dataset.storage_path:
         path = Path(dataset.storage_path)

@@ -2,7 +2,6 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-from scipy.stats import norm, ttest_ind
 
 from app.core.errors import ValidationError
 
@@ -28,6 +27,8 @@ def compute_cuped_adjustment(
     alpha: float = 0.05,
 ) -> dict[str, Any]:
     """Validate a pre-experiment covariate and compute CUPED variance reduction."""
+    from scipy.stats import norm, ttest_ind
+
     if covariate_column not in df.columns:
         raise ValidationError(
             message=f"CUPED covariate column '{covariate_column}' not found in dataset.",

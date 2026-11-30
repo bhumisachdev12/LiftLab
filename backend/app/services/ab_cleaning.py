@@ -6,7 +6,6 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-from scipy.stats import chisquare
 
 USER_ID_CANDIDATES = (
     "user_id",
@@ -131,6 +130,8 @@ def detect_assignment_exposure_mismatch(
 
 def assess_randomized_experiment_quality(df: pd.DataFrame) -> dict[str, Any]:
     """Inspect a dataset declared as randomized without modifying or deleting any user rows."""
+    from scipy.stats import chisquare
+
     columns = [str(c) for c in df.columns]
     row_count = int(len(df))
 
@@ -492,6 +493,8 @@ def clean_ab_data_reference(
     treatment_page: str = "new_page",
 ) -> dict[str, Any]:
     """Reproducibly clean a Kaggle-style ab_data.csv without modifying the source file."""
+    from scipy.stats import chisquare
+
     src = Path(input_csv).resolve()
     dst = Path(output_csv).resolve()
     if not src.exists():

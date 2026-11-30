@@ -6,17 +6,21 @@ Run natively as:
 """
 
 import argparse
+from contextlib import contextmanager
 import logging
 import os
 import signal
 import socket
+import sys
+import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.core.memory import release_memory
 from app.db.session import SessionLocal
 from app.services.job_queue import (
     claim_next_job,
@@ -30,7 +34,7 @@ logger = logging.getLogger("liftlab.worker")
 
 JobHandler = Callable[[Session, UUID, dict[str, Any]], dict[str, Any]]
 _HANDLERS: dict[str, JobHandler] = {}
-_SHUTDOWN_REQUESTED = False
+_SHUTDOWN = threading.Event()
 
 
 def register_handler(job_type: str, handler: JobHandler) -> None:
@@ -113,6 +117,7 @@ def _handle_ml_train(
             details={"confirmed_leakage_columns": prepared.confirmed_leakage_columns},
         )
 
+    del df
     artifacts = train_and_evaluate_models(
         prepared=prepared,
         dataset_name=dataset.name,
@@ -361,9 +366,8 @@ def process_one_job(
 
 
 def _signal_handler(signum: int, _frame: Any) -> None:
-    global _SHUTDOWN_REQUESTED
     logger.info("Received signal %s; shutting down worker gracefully...", signum)
-    _SHUTDOWN_REQUESTED = True
+    _SHUTDOWN.set()
 
 
 def _run_lifecycle_cleanup(settings: Settings) -> None:
@@ -386,21 +390,22 @@ def _run_lifecycle_cleanup(settings: Settings) -> None:
         logger.exception("Lifecycle cleanup failed")
 
 
-def run_worker(once: bool = False) -> None:
+def run_worker(once: bool = False, embedded: bool = False) -> None:
     settings = get_settings()
     logging.basicConfig(
         level=getattr(logging, settings.log_level.upper(), logging.INFO),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
-    signal.signal(signal.SIGINT, _signal_handler)
-    signal.signal(signal.SIGTERM, _signal_handler)
+    if not embedded:  # signal handlers may only be set from the main thread
+        signal.signal(signal.SIGINT, _signal_handler)
+        signal.signal(signal.SIGTERM, _signal_handler)
 
     logger.info("LiftLab worker started (worker_id=%s, once=%s)", worker_id, once)
     _run_lifecycle_cleanup(settings)
     last_cleanup_ts = time.monotonic()
 
-    while not _SHUTDOWN_REQUESTED:
+    while not _SHUTDOWN.is_set():
         now_monotonic = time.monotonic()
         if (
             not once
@@ -420,10 +425,38 @@ def run_worker(once: bool = False) -> None:
             if not processed:
                 break
             continue
-        if not processed:
-            time.sleep(settings.worker_poll_interval_seconds)
+        if processed:
+            release_memory()
+        else:
+            _SHUTDOWN.wait(settings.worker_poll_interval_seconds)
 
     logger.info("LiftLab worker stopped.")
+
+
+def _run_embedded_worker() -> None:
+    while not _SHUTDOWN.is_set():
+        try:
+            run_worker(embedded=True)
+        except Exception:  # e.g. database briefly unreachable
+            logger.exception("Embedded worker stopped unexpectedly; restarting in 5s")
+            _SHUTDOWN.wait(5)
+
+
+@contextmanager
+def embedded_worker() -> Iterator[None]:
+    """Run the job worker on a background thread for the lifetime of the API process."""
+    _SHUTDOWN.clear()
+    # Hand the interpreter lock to API requests quickly while a job is computing
+    previous_interval = sys.getswitchinterval()
+    sys.setswitchinterval(0.001)
+    thread = threading.Thread(target=_run_embedded_worker, name="liftlab-worker", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        _SHUTDOWN.set()
+        thread.join(timeout=5)  # an unfinished job is retried after WORKER_LOCK_TIMEOUT_SECONDS
+        sys.setswitchinterval(previous_interval)
 
 
 if __name__ == "__main__":

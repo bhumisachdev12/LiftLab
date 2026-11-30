@@ -117,6 +117,41 @@ Verifies PostgreSQL connectivity, runs `alembic upgrade head`, and starts Uvicor
 
 ---
 
+## Deploying to Render + Vercel
+
+The default setup is one free Render web service (API with embedded worker), a Neon PostgreSQL database, and a Vercel frontend.
+
+**1. Backend on Render**
+1. Push the repository to GitHub, then in Render choose **New > Blueprint** and select it. Render reads `render.yaml`.
+2. Enter the prompted values:
+   - `DATABASE_URL`: your Neon connection string.
+   - `GROQ_API_KEY`: your Groq key. Leave blank to use the built-in fallback analyst.
+   - `CORS_ORIGINS`: your Vercel URL. Use `http://localhost:5173` until you have it.
+3. Migrations run automatically on every start. Check `https://<your-service>.onrender.com/health` shows `"status":"ok"`.
+
+**2. Frontend on Vercel**
+1. Import the repository and set **Root Directory** to `frontend`.
+2. Add the environment variable `VITE_API_BASE_URL` = `https://<your-service>.onrender.com`, then deploy.
+
+**3. Connect them**
+Set `CORS_ORIGINS` on Render to your exact Vercel URL (comma-separate several) and save to redeploy. Preview deployments have different URLs and are blocked unless you add them.
+
+**Limits of the free setup**
+
+`render.yaml` uses only free resources and sets these limits so the API and ML training fit in one 512 MB service. They apply on Render only; local runs are unlimited.
+
+| Setting | Value | Effect |
+|---|---|---|
+| `EMBEDDED_WORKER` | `1` | Jobs run on a thread inside the API process, so the ML libraries load once |
+| `ML_MAX_TRAINING_ROWS` | `8000` | Larger datasets train on a stratified sample; the result shows a warning |
+| `ML_LEAN_MODELS` | `1` | "Auto" compares Logistic Regression, XGBoost, HistGradientBoosting, LightGBM and their ensemble. Other models can still be chosen explicitly |
+| `ML_MAX_PREDICTION_ROWS` | `10000` | Larger prediction files must be split |
+| `MAX_UPLOAD_MB` | `5` | Maximum CSV size |
+
+Free services sleep when idle (the first request can take about a minute) and have little CPU, so training takes minutes. Prefer "fast" mode.
+
+---
+
 ## Testing
 
 ```bash
